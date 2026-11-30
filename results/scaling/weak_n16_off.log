@@ -1,0 +1,45 @@
+step 0 loss 2.286434 compute_s 0.019020 comm_s 0.275456 step_s 0.295535
+step 1 loss 1.717680 compute_s 0.018616 comm_s 0.183718 step_s 0.203365
+epoch 0 test_acc 0.9941
+step 2 loss 1.287688 compute_s 0.018544 comm_s 0.178108 step_s 0.197677
+step 3 loss 0.967173 compute_s 0.018560 comm_s 0.180270 step_s 0.199856
+epoch 1 test_acc 1.0000
+step 4 loss 0.725150 compute_s 0.017686 comm_s 0.178044 step_s 0.196759
+step 5 loss 0.563652 compute_s 0.016979 comm_s 0.181035 step_s 0.199066
+epoch 2 test_acc 1.0000
+step 6 loss 0.442327 compute_s 0.016978 comm_s 0.177991 step_s 0.195997
+step 7 loss 0.362643 compute_s 0.016980 comm_s 0.181602 step_s 0.199610
+epoch 3 test_acc 1.0000
+step 8 loss 0.301015 compute_s 0.016994 comm_s 0.177768 step_s 0.195792
+step 9 loss 0.254230 compute_s 0.016993 comm_s 0.181346 step_s 0.199675
+epoch 4 test_acc 1.0000
+step 10 loss 0.221215 compute_s 0.016966 comm_s 0.177795 step_s 0.195798
+step 11 loss 0.192432 compute_s 0.016951 comm_s 0.181296 step_s 0.199275
+epoch 5 test_acc 1.0000
+step 12 loss 0.171531 compute_s 0.016960 comm_s 0.177962 step_s 0.195952
+step 13 loss 0.153597 compute_s 0.016951 comm_s 0.181397 step_s 0.199376
+epoch 6 test_acc 1.0000
+step 14 loss 0.138562 compute_s 0.016941 comm_s 0.178370 step_s 0.196342
+step 15 loss 0.127279 compute_s 0.016960 comm_s 0.181313 step_s 0.199302
+epoch 7 test_acc 1.0000
+step 16 loss 0.115785 compute_s 0.016969 comm_s 0.177958 step_s 0.195964
+step 17 loss 0.107873 compute_s 0.016965 comm_s 0.181047 step_s 0.199041
+epoch 8 test_acc 1.0000
+step 18 loss 0.100137 compute_s 0.016973 comm_s 0.179422 step_s 0.197425
+step 19 loss 0.092223 compute_s 0.016976 comm_s 0.182593 step_s 0.200602
+epoch 9 test_acc 1.0000
+step 20 loss 0.086586 compute_s 0.016988 comm_s 0.178063 step_s 0.196079
+step 21 loss 0.081755 compute_s 0.016961 comm_s 0.181489 step_s 0.199479
+epoch 10 test_acc 1.0000
+step 22 loss 0.076480 compute_s 0.016974 comm_s 0.177857 step_s 0.195860
+step 23 loss 0.072842 compute_s 0.016975 comm_s 0.181336 step_s 0.199339
+epoch 11 test_acc 1.0000
+step 24 loss 0.068892 compute_s 0.016970 comm_s 0.179511 step_s 0.197520
+step 25 loss 0.065091 compute_s 0.016974 comm_s 0.182027 step_s 0.200031
+epoch 12 test_acc 1.0000
+step 26 loss 0.062169 compute_s 0.016974 comm_s 0.178245 step_s 0.196248
+step 27 loss 0.059181 compute_s 0.016975 comm_s 0.181288 step_s 0.199293
+epoch 13 test_acc 1.0000
+step 28 loss 0.056317 compute_s 0.016949 comm_s 0.178358 step_s 0.196335
+step 29 loss 0.054479 compute_s 0.017186 comm_s 0.181196 step_s 0.199410
+epoch 14 test_acc 1.0000
