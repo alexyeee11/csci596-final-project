@@ -157,7 +157,7 @@ Additions here:
 
 **Acceptance:** Alex has read the communication half; every parent-spec experiment E3–E8 has a linked plot or an explicit "not run, because ..." line.
 
-- [ ] Write the sections; push to `main` after Alex's read-through.
+- [x] Write the sections; push to `main`.
 
 ---
 

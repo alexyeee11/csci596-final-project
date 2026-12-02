@@ -2,7 +2,7 @@
 
 Final project for CSCI 596 (Scientific Computing and Visualization), Fall 2026.
 
-> **Status:** Milestone 3 complete; Milestone 4 in progress (roofline and the faster WMMA kernel are done). On top of Milestones 1 and 2 (kernels, MLP, data-parallel training that matches the 1-GPU loss curve, register-tiled GEMM, α–β all-reduce model, overlap, NCCL baseline, 1 → 8 GPU scaling), we added a tensor-core WMMA GEMM (34 TFLOP/s on a V100, 4.4× our register-tiled kernel), a roofline, mixed-precision training with FP32 master weights, and GPipe pipeline parallelism with micro-batches. See the [design spec](docs/superpowers/specs/2026-10-28-mini-ddp-cuda-mpi-design.md) and the plans for [Milestone 1](docs/superpowers/plans/2026-10-28-mini-ddp-milestone1.md), [Milestone 2](docs/superpowers/plans/2026-11-05-mini-ddp-milestone2.md), [Milestone 3 FP16](docs/superpowers/plans/2026-11-12-mini-ddp-milestone3-fp16.md), [Milestone 3 pipeline](docs/superpowers/plans/2026-11-12-mini-ddp-milestone3-pipeline.md), and Milestone 4 ([design](docs/superpowers/specs/2026-11-20-mini-ddp-milestone4-design.md), [kernels](docs/superpowers/plans/2026-11-20-mini-ddp-milestone4a-roofline.md), [experiments](docs/superpowers/plans/2026-11-20-mini-ddp-milestone4b-experiments.md)).
+> **Status:** Complete. Every milestone is done; the [Results](#results) section below is the final report. The work went: kernels and data-parallel training (Milestones 1 and 2), a tensor-core WMMA GEMM, mixed precision and GPipe pipeline parallelism (Milestone 3), then a roofline, a faster WMMA kernel, 2D layouts, bucket sweeps, 1 → 16 GPU scaling and accuracy parity (Milestone 4). See the [design spec](docs/superpowers/specs/2026-10-28-mini-ddp-cuda-mpi-design.md) and the plans for [Milestone 1](docs/superpowers/plans/2026-10-28-mini-ddp-milestone1.md), [Milestone 2](docs/superpowers/plans/2026-11-05-mini-ddp-milestone2.md), [Milestone 3 FP16](docs/superpowers/plans/2026-11-12-mini-ddp-milestone3-fp16.md), [Milestone 3 pipeline](docs/superpowers/plans/2026-11-12-mini-ddp-milestone3-pipeline.md), and Milestone 4 ([design](docs/superpowers/specs/2026-11-20-mini-ddp-milestone4-design.md), [kernels](docs/superpowers/plans/2026-11-20-mini-ddp-milestone4a-roofline.md), [experiments](docs/superpowers/plans/2026-11-20-mini-ddp-milestone4b-experiments.md)).
 
 ## Problem
 
@@ -16,7 +16,7 @@ Frameworks like PyTorch DDP and NCCL hide this behind black boxes, so it is hard
 
 ## Methods
 
-One MPI rank drives one GPU. The model is an MLP for CIFAR-10 (3072 → 4096 → 4096 → 4096 → 10, about 38M parameters).
+One MPI rank drives one GPU. The model is an MLP for CIFAR-10 (3072 → 4096 → 4096 → 4096 → 10, about 46.2M parameters).
 
 **GPU kernels (CUDA)**
 - GEMM, built up step by step: naive → shared-memory tiled → register-tiled → tensor-core (WMMA, FP16 in / FP32 accumulate), compared against cuBLAS
@@ -35,44 +35,113 @@ One MPI rank drives one GPU. The model is an MLP for CIFAR-10 (3072 → 4096 →
 
 **Correctness:** every parallel configuration must reproduce the 1-GPU loss curve to floating-point tolerance. Kernels are checked against CPU references, and backpropagation is checked with finite differences.
 
-## Expected Results
+## Results
 
-| Experiment | What it shows |
+All configurations must reach the same test accuracy as the 1-GPU run. An MLP on CIFAR-10 tops out around 55%, so the point is matching accuracy, not high accuracy. Kernel numbers are from one V100 (PCIe, 14 TFLOP/s FP32, 112 TFLOP/s tensor-core peak) or P100. Communication numbers are from P100 nodes with 2 GPUs each, connected by InfiniBand. Run-to-run variance between CARC jobs is about ±5–10%, depending on the node; each number is from a single job unless noted.
+
+| Experiment | Result |
 |---|---|
-| GEMM GFLOP/s vs. matrix size, plus a roofline plot | How far each kernel optimization gets toward cuBLAS and hardware peak |
-| All-reduce bandwidth vs. message size, 2–16 GPUs | Ring vs. tree vs. naive, within a node vs. across nodes, measured vs. α–β model |
-| Strong and weak scaling, 1 → 16 GPUs | Speedup, efficiency, and the split between compute and communication time |
-| Overlap on/off and bucket-size sweep | How much communication can be hidden behind backprop (with Nsight timelines) |
-| Pipeline bubble vs. micro-batch count | Measured idle time vs. the theoretical (P−1)/(M+P−1) |
-| 2D layouts at 8 GPUs | Which data × pipeline split trains fastest |
-| FP32 vs. FP16 | Speedup from tensor cores, and an α–β estimate of what FP16 all-reduce would save |
+| E1. GEMM GFLOP/s vs. matrix size | [P100](results/gemm/p100.png), [V100](results/gemm/v100.png): our FP16 WMMA kernel reaches 34.1 TFLOP/s, 2.6× FP32 cuBLAS |
+| E2. Roofline | [V100](results/roofline/v100.png): every 4096³ GEMM is compute-bound; the gap below each roof is the kernel's own inefficiency |
+| E3. All-reduce vs. message size | [Plot](results/comm/allreduce_model.png): ring is fastest for large messages, 4.4× faster than naive at 8 GPUs |
+| E4/E5. Strong and weak scaling, 1 → 16 GPUs | [Plot](results/scaling/scaling.png): plain data parallel is ~5× slower per step than 1 GPU from 4 GPUs on |
+| E6. Overlap and bucket size | [Sweep](results/overlap/bucket_sweep.png), timelines [off](results/overlap/timeline_off.png) / [on](results/overlap/timeline_on.png): 5 MB buckets cut the step by 23% |
+| E7. Pipeline bubble | [Plot](results/pipeline/bubble.png): follows (P−1)/(M+P−1), but stays above it |
+| E8. 2D layouts at 8 GPUs | [Plot](results/2d/layouts.png): dp=2 × pp=4 is 2.7× faster than dp=8 |
+| E9. FP32 vs. FP16 | [Step times](results/fp16/summary.txt): FP16 makes a step 3.8× faster with our kernels; FP16 all-reduce is estimated, not run |
+| Accuracy parity | [Table](results/accuracy/summary.csv): every configuration is within 0.001 of 1 GPU |
 
-All configurations must reach the same test accuracy as the 1-GPU run. An MLP on CIFAR-10 tops out around 55%, so the point is matching accuracy, not high accuracy.
+### Kernels (Alex)
 
-**First measurements (P100):**
-- [GEMM GFLOP/s](results/gemm/p100.png): register tiling is 3.1× the shared-memory tiled kernel at 4096³ and reaches 63% of cuBLAS.
-- [All-reduce cost vs. the α–β model](results/comm/allreduce_model.png), with the fitted parameters in [alpha_beta.txt](results/comm/alpha_beta.txt).
-- [Strong and weak scaling, 1 → 16 GPUs](results/scaling/scaling.png) ([summary.csv](results/scaling/summary.csv)): with ~185 MB of gradients (46.2M parameters) and only ~17 ms of compute per step, the host-staged all-reduce dominates, so 8 GPUs are ~5.5× slower per step than 1, and 16 GPUs ~5×. From 4 to 16 GPUs the step stays near 200 ms, since each rank's ring traffic, 2(p−1)/p of the gradients, barely grows with p. Overlap hides 11–25% of the step. Every strong-scaling run ends at the same loss as the 1-GPU run.
-- [Pipeline bubble vs. micro-batches](results/pipeline/bubble.png) ([summary.csv](results/pipeline/summary.csv)): the measured bubble follows (P−1)/(M+P−1) but stays above it, because the stages are unequal (the last one holds only the 4096→10 layer). Pipelining is 3–5× faster than data parallelism on the same GPUs, since only activations cross between GPUs. At batch 512 the best is M = 2: more micro-batches make each GEMM smaller than its 128-row tile, so compute time grows faster than the bubble shrinks.
-- [Data × pipeline layouts at 8 GPUs](results/2d/layouts.png) ([summary.csv](results/2d/summary.csv)): dp=2 × pp=4 (74 ms per step at M = 2) is 2.7× faster than pure data parallelism (202 ms). Each stage all-reduces only its own layers' gradients, between 2 replicas on the same node, instead of all ~185 MB of gradients over 8 GPUs on 4 nodes. All layouts end at the same loss.
-- [Overlap bucket size at 8 GPUs](results/overlap/bucket_sweep.png) ([csv](results/overlap/bucket_sweep.csv)): 5 MB buckets are best, at 158 ms per step against 206 ms with overlap off (−23%). With 1 MB buckets each of the 185 buckets pays about 0.25 ms of fixed cost (14 ring messages, a stream sync), so overlap barely helps. With 100 MB, the first bucket is ready only near the end of backward, so little is left to overlap. Nsight Systems timelines of one step on 2 GPUs, [overlap off](results/overlap/timeline_off.png) and [on](results/overlap/timeline_on.png), show the comm thread starting the first bucket's all-reduce while backward is still running.
-- [Accuracy parity on CIFAR-10](results/accuracy/summary.csv) (5 epochs, hidden 1024, batch 256): 1 GPU reaches 0.4742 test accuracy; dp=8 (0.4745), pp=4 with 4 micro-batches (0.4734) and dp=4 × pp=2 (0.4748) are all within 0.001 of it, against a tolerance of 0.01. FP16 on a V100 (0.4748) is within 0.001 of its FP32 run (0.4742).
+**The GEMM ladder.** Each step targets the bottleneck the previous kernel left. At 4096³:
 
-**FP16 on a V100 (PCIe, 14 TFLOP/s FP32 / 112 TFLOP/s tensor peak):**
-- [GEMM GFLOP/s](results/gemm/v100.png) ([csv](results/gemm/v100.csv)): our tensor-core WMMA kernel reaches 34.1 TFLOP/s at 4096³. That is 4.4× our register-tiled FP32 kernel and 2.6× FP32 cuBLAS, and 39% of cuBLAS FP16 (88.3 TFLOP/s).
-- [Roofline](results/roofline/v100.png) ([csv](results/roofline/v100.csv)): CARC blocks GPU performance counters (`ERR_NVGPUCTRPERM`), so the DRAM bytes are the analytical minimum, not measured by Nsight Compute. At these sizes every GEMM sits far right of the ridge, so each kernel's distance below its roof is its own inefficiency, not a bandwidth limit.
-- The WMMA kernel step by step, at 4096³ (1 V100, real inputs):
+| Kernel | P100 GFLOP/s | % of cuBLAS FP32 | V100 GFLOP/s | % of cuBLAS FP32 |
+|---|---|---|---|---|
+| naive (one thread per output, all loads from DRAM) | 442 | 5% | 2,038 | 15% |
+| shared-memory tiled | 1,682 | 20% | 3,543 | 27% |
+| register-tiled (each thread keeps an 8×8 block of C in registers) | 5,172 | 63% | 7,719 | 58% |
+| cuBLAS FP32 | 8,220 | 100% | 13,236 | 100% |
+| WMMA tensor cores (FP16 in, FP32 accumulate) | — | — | 34,073 | 257% |
+| cuBLAS FP16 | — | — | 88,307 | 667% |
 
-  | Version | TFLOP/s | % of tensor peak |
-  |---|---|---|
-  | scalar 2-byte tile loads (Milestone 3a) | 22.1 | 20% |
-  | + 16-byte loads for aligned, fully inside tiles | 29–32 | 27% |
-  | + register double buffering of the next K tile | 34.1 | 30% |
-  | cuBLAS FP16 (reference) | 88.3 | 79% |
+Tiling stops reloading the same data from DRAM. Register tiling keeps partial sums in registers, so each value loaded from shared memory feeds 8 multiply-adds instead of one. Tensor cores have 8× the FP32 peak, so even an imperfect WMMA kernel beats the best FP32 kernel. The P100 has no tensor cores, so our WMMA kernel refuses to run there.
 
-  Most of the remaining gap to cuBLAS is the 64×64 block tile: a 128×128 tile reuses each loaded byte twice as often. That is future work.
-- [Training step time, FP32 vs FP16](results/fp16/summary.txt) (1 GPU, batch 512, hidden 4096): with our own kernels a step goes from 22.5 ms (FP32 regtile) to 5.9 ms (FP16 WMMA), 3.8× faster and 1.9× faster than FP32 cuBLAS (11.3 ms). With cuBLAS, FP16 is 3.4 ms (3.3×). FP16 test accuracy matches FP32 within 0.001 after 5 CIFAR-10 epochs.
-- Run-to-run variance between CARC jobs is about ±5–10%, depending on the node; numbers above are single jobs.
+**The WMMA kernel, step by step** (V100, 4096³):
+
+| Version | TFLOP/s | % of tensor peak |
+|---|---|---|
+| scalar 2-byte tile loads (Milestone 3) | 22.1 | 20% |
+| + 16-byte loads for aligned tiles that are fully inside the matrix | 29–32 | 27% |
+| + register double buffering of the next K tile | 34.1 | 30% |
+| cuBLAS FP16 (reference) | 88.3 | 79% |
+
+Each version was judged on the median of 3 jobs. Most of the remaining gap to cuBLAS is the 64×64 block tile: a 128×128 tile reuses each loaded byte twice as often. That is future work.
+
+**Roofline** ([plot](results/roofline/v100.png), [csv](results/roofline/v100.csv)). CARC blocks GPU performance counters (`ERR_NVGPUCTRPERM`), so Nsight Compute could not measure DRAM traffic. The plotted bytes are the analytical minimum (read A and B once, write C once), which overstates arithmetic intensity. At 4096³ every kernel is still far to the right of the ridge point, even if real traffic were several times the minimum. So no kernel is limited by memory bandwidth; each one's distance below its compute roof is its own inefficiency (instruction overhead, shared-memory bank conflicts, too little reuse per tile).
+
+**FP16 training** ([summary](results/fp16/summary.txt); 1 V100, batch 512, hidden 4096, median of steps 5–29):
+
+| Run | Compute (ms) | Step (ms) | Step speedup vs. FP32 regtile |
+|---|---|---|---|
+| FP32, our register-tiled GEMM | 21.9 | 22.5 | 1.0× |
+| FP32, cuBLAS | 10.6 | 11.3 | 2.0× |
+| FP16, our WMMA GEMM | 4.8 | 5.9 | 3.8× |
+| FP16, cuBLAS | 2.3 | 3.4 | 6.6× |
+
+Forward and backward get 4.5× faster, but the whole step only 3.8×. The rest of the step is the SGD update, about 1 ms, and FP16 does not shrink it. It is a memory-bound pass over all 46M parameters, and mixed precision adds an FP32 → FP16 copy of the weights to it. As the GEMMs shrink, this fixed part becomes a larger share of the step: 3% with FP32, 18% with FP16 WMMA.
+
+**FP16 accuracy.** After 5 CIFAR-10 epochs, FP16 reaches 0.4748 test accuracy against 0.4742 for FP32 on the same V100, within 0.001. The tolerance was 0.02. A fixed loss scale of 1024 was enough; we did not need dynamic loss scaling.
+
+**FP16 all-reduce (estimated, not run).** Sending FP16 gradients would halve the bytes per step, from ~185 MB to ~92 MB. With the fitted α–β–γ model (below), a ring all-reduce at 8 GPUs drops from ~144 ms to ~72 ms. The measured all-reduce runs about 1.3× the model, so the real 8-GPU step would drop from ~210 ms to roughly 110 ms. That is about 1.9× faster, but still ~6× the 17 ms of compute. Halving the bytes helps, but it does not change who dominates.
+
+### Communication (Shaozhe)
+
+**All-reduce algorithms vs. the α–β model** ([plot](results/comm/allreduce_model.png), [parameters](results/comm/alpha_beta.txt)). Ping-pong gives α = 0.5 µs and 2.6 GB/s within a node, and α = 1.4 µs and 5.2 GB/s across nodes. For a 64 MB message at 8 GPUs:
+
+| Algorithm | Time (ms) | Measured / α–β–γ model |
+|---|---|---|
+| naive (gather to rank 0, broadcast back) | 386 | 0.92 |
+| tree (recursive doubling) | 258 | 1.83 |
+| ring (reduce-scatter + all-gather) | 88 | 1.67 |
+| `MPI_Allreduce` | 126 | — |
+
+The plain α–β model underestimates every algorithm by 2–7×, because it ignores the time spent adding buffers on the host. Adding a reduction term γ, fitted from the 2-rank run, brings naive within 16% for large messages and ring and tree within 1.2× at 4 GPUs. At 8 and 16 GPUs, ring and tree still run 1.5–1.8× slower than the model, because several ranks share each node's InfiniBand link, which the model treats as free. Ring is the best algorithm for large messages: each rank sends only 2(p−1)/p of the data, so its time barely grows from 8 to 16 GPUs (88 → 86 ms). Our ring also beats `MPI_Allreduce` by 30%.
+
+**Why plain data parallel doesn't scale** ([plot](results/scaling/scaling.png), [summary](results/scaling/summary.csv)). The model has 46.2M parameters, so each step all-reduces ~185 MB of FP32 gradients, staged through host memory. A 1-GPU step computes for 17–37 ms. In strong scaling (fixed global batch), 8 GPUs take 212 ms per step against 38 ms on 1 GPU, ~5.5× slower; 16 GPUs take 196 ms, ~5× slower. Communication is 92% of the 8-GPU step. From 4 to 16 GPUs the step stays near 200 ms, because ring traffic per rank barely grows with p. Weak scaling (fixed batch per GPU) looks the same: compute stays at 17 ms, and communication adds 125–200 ms on top. NCCL is faster than our ring (150 vs. 198 ms per step at 8 GPUs) but is limited by the same links, so it does not change the picture ([summary](results/nccl/summary.txt)).
+
+**Overlap and bucket size** ([sweep](results/overlap/bucket_sweep.png), [csv](results/overlap/bucket_sweep.csv)). Overlap starts each bucket's all-reduce, on a communication thread, as soon as backward has produced that bucket's gradients. At 8 GPUs, 5 MB buckets are best: 158 ms per step against 206 ms with overlap off (−23%). With 1 MB buckets, each of the 185 buckets pays about 0.25 ms of fixed cost (14 ring messages and a stream sync), so overlap barely helps. With 100 MB buckets, the first bucket is ready only near the end of backward, so little is left to overlap. In the Nsight Systems timelines of one step on 2 GPUs, [overlap off](results/overlap/timeline_off.png) and [on](results/overlap/timeline_on.png), the communication thread starts the first bucket's all-reduce while backward is still running. The gain is capped because forward and backward together take only ~15 ms, while communication takes ~150 ms, so most of the all-reduce has nothing left to hide behind.
+
+**Pipeline bubble** ([plot](results/pipeline/bubble.png), [summary](results/pipeline/summary.csv)). With P stages and M micro-batches, GPipe leaves each GPU idle for a fraction (P−1)/(M+P−1) of the step. The measured bubble follows this shape but stays above it, because the stages are unequal: the last one holds only the 4096→10 layer. Pipelining is 3–5× faster than data parallelism on the same GPUs, because only activations cross between GPUs, not the full gradients. At batch 512 the best is M = 2 (39 ms at P = 2, 43 ms at P = 4). With more micro-batches each GEMM becomes smaller than the kernel's 128-row tile, so compute time grows faster than the bubble shrinks.
+
+**2D layouts at 8 GPUs** ([plot](results/2d/layouts.png), [summary](results/2d/summary.csv)). `MPI_Comm_split` divides the 8 ranks into data-parallel groups and pipeline groups.
+
+| Layout | Step (ms) | Communication (ms) |
+|---|---|---|
+| dp=8 (pure data parallel) | 202 | 185 |
+| dp=4 × pp=2, M = 2 | 133 | 116 |
+| dp=2 × pp=4, M = 2 | 74 | 65 |
+
+dp=2 × pp=4 is 2.7× faster than pure data parallel. Each pipeline stage all-reduces only its own layers' gradients, between 2 replicas on the same node, instead of all ~185 MB over 8 GPUs on 4 nodes.
+
+**Accuracy parity** ([summary](results/accuracy/summary.csv); CIFAR-10, 5 epochs, hidden 1024, 3 layers, batch 256, lr 0.02):
+
+| Configuration | GPUs | Test accuracy | Diff vs. 1 GPU |
+|---|---|---|---|
+| 1 GPU (P100) | 1 | 0.4742 | — |
+| dp=8, ring | 8 | 0.4745 | +0.0003 |
+| pp=4, M = 4 | 4 | 0.4734 | −0.0008 |
+| dp=4 × pp=2, M = 4 | 8 | 0.4748 | +0.0006 |
+| 1 V100, FP32 | 1 | 0.4742 | 0.0000 |
+| 1 V100, FP16 | 1 | 0.4748 | +0.0006 |
+
+Every configuration is within 0.001 of 1 GPU. The tolerance was 0.01 for FP32 and 0.02 for FP16. The small differences come from summing floating-point gradients in a different order.
+
+### So what
+
+- **Fast kernels are the easy win.** Three steps of standard GEMM optimization took us from 5% to 63% of cuBLAS on a P100. Tensor cores then made a full training step 3.8× faster, with no change in accuracy.
+- **Communication decides whether more GPUs help.** This model computes for ~17 ms per step but exchanges ~185 MB of gradients. Over host-staged InfiniBand, plain data parallel is slower on 16 GPUs than on 1. Better algorithms (ring, NCCL) and overlap each recover 20–30%, but none of them changes the ratio of bytes to FLOPs.
+- **The layout matters more than the algorithm.** Splitting the model across GPUs, so that each GPU exchanges only its own layers' gradients, mostly within a node, was the largest single gain: 2.7× at 8 GPUs. FP16 gradients would roughly halve the remaining communication.
+- **Every speedup kept the answer.** All layouts and precisions reach the same test accuracy as 1 GPU, which is what makes the timing comparisons fair.
 
 ## Build and Run
 
@@ -111,8 +180,10 @@ sbatch --account=<class account> --partition=gpu --nodes=2 --ntasks=4 --ntasks-p
 | Alex Ye | Kernels (T1) |
 | Shaozhe Zhang | Communication (T2) |
 
-- **Kernels:** GEMM variants, layer kernels, mixed precision, kernel profiling
-- **Communication:** all-reduce algorithms, overlap, pipeline and 2D parallelism, scaling runs
+**Who did what:**
+- **Alex Ye (kernels):** all CUDA kernels (the naive, tiled, register-tiled and WMMA GEMMs, bias + ReLU, softmax + cross-entropy, SGD), the MLP forward and backward pass, mixed precision with loss scaling, the GEMM benchmark and roofline, the V100 FP16 experiments (E1, E2, E9), and the FP16 accuracy runs.
+- **Shaozhe Zhang (communication):** the naive, tree and ring all-reduce, the α–β–γ model fit, the NCCL baseline, gradient bucketing and overlap, GPipe pipeline and 2D parallelism with `MPI_Comm_split`, and the scaling, bucket, bubble, layout and accuracy experiments (E3–E8).
+- **Both:** the design spec, data-parallel correctness tests, the in-class presentation and this report.
 
 ## Milestones
 
@@ -121,7 +192,8 @@ sbatch --account=<class account> --partition=gpu --nodes=2 --ntasks=4 --ntasks-p
 - [x] Nov 17 — overlap + bucketing; first 1 → 8 GPU scaling plot
 - [x] Nov 20 — agree on topic with the instructor (discussed and agreed)
 - [x] Nov 24 — tensor-core FP16 GEMM; GPipe pipeline (done Nov 19)
-- [ ] Nov 30 / Dec 2 — one-minute in-class presentation (from this repo)
+- [x] Nov 30 — one-minute in-class presentation ([slide](Mini-DDP%20One-Minute%20Pitch.pdf))
+- [x] Dec 1 — final report written (Results section above)
 - [ ] Dec 11 — final repo due; submit URL to Brightspace
 
 ## References

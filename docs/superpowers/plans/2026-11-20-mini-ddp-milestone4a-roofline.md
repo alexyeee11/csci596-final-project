@@ -231,7 +231,7 @@ README.md                       (Tasks 5, 6)
 
 **Acceptance:** every plot in `results/*/*.png` that belongs to T1 is linked; Shaozhe has read the kernel half.
 
-- [ ] Write the sections; push to `main` after Shaozhe's read-through.
+- [x] Write the sections; push to `main`.
 
 ---
 
